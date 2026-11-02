@@ -53,6 +53,12 @@ export default function Payment({ navigation, route }) {
 
   const [upiId, setUpiId] = useState('');
 
+  // Form Validation & Inline Error States
+  const [nameError, setNameError] = useState('');
+  const [accountNumberError, setAccountNumberError] = useState('');
+  const [upiError, setUpiError] = useState('');
+  const [submitError, setSubmitError] = useState('');
+
   // IFSC Validation & Dynamic Branch Lookup States
   const [branchInfo, setBranchInfo] = useState(null);
   const [ifscLoading, setIfscLoading] = useState(false);
@@ -217,33 +223,81 @@ export default function Payment({ navigation, route }) {
     }
   };
 
+  const handlePayoutMethodChange = (method) => {
+    setPayoutMethod(method);
+    setNameError('');
+    setAccountNumberError('');
+    setIfscError('');
+    setUpiError('');
+    setSubmitError('');
+  };
+
+  const openPayoutModal = () => {
+    setNameError('');
+    setAccountNumberError('');
+    setIfscError('');
+    setUpiError('');
+    setSubmitError('');
+    setModalVisible(true);
+  };
+
+  const closePayoutModal = () => {
+    setNameError('');
+    setAccountNumberError('');
+    setIfscError('');
+    setUpiError('');
+    setSubmitError('');
+    setModalVisible(false);
+  };
+
   const handleSavePayoutDetails = async () => {
+    setNameError('');
+    setAccountNumberError('');
+    setIfscError('');
+    setUpiError('');
+    setSubmitError('');
+
+    let hasError = false;
+
     if (payoutMethod === 'upi') {
       const trimmed = upiId.trim();
       if (!trimmed) {
-        Alert.alert('Missing UPI ID', 'Please enter your UPI ID (VPA).');
-        return;
-      }
-      if (!UPI_REGEX.test(trimmed)) {
-        Alert.alert('Invalid UPI ID', 'Please enter a valid UPI ID (e.g. yourname@okhdfcbank or 9876543210@paytm).');
-        return;
+        setUpiError('Please enter your UPI ID (VPA).');
+        hasError = true;
+      } else if (!UPI_REGEX.test(trimmed)) {
+        setUpiError('Invalid UPI ID. Format must be username@bank (e.g. name@okhdfcbank or 9876543210@paytm).');
+        hasError = true;
       }
     } else {
       if (!bankDetails.beneficiary_name.trim()) {
-        Alert.alert('Missing Name', 'Please enter the account holder name as in your bank passbook.');
-        return;
+        setNameError('Please enter the account holder name as in your bank passbook.');
+        hasError = true;
       }
-      if (!/^\d{9,18}$/.test(bankDetails.bank_account_number.trim())) {
-        Alert.alert('Invalid Account Number', 'Bank account number must be between 9 and 18 digits.');
-        return;
+      const accNum = bankDetails.bank_account_number.trim();
+      if (!accNum) {
+        setAccountNumberError('Please enter your bank account number.');
+        hasError = true;
+      } else if (!/^\d{9,18}$/.test(accNum)) {
+        setAccountNumberError('Bank account number must be between 9 and 18 digits.');
+        hasError = true;
       }
-      if (!ifscVerified) {
-        const verified = await verifyIfscCode(bankDetails.ifsc_code);
+      const ifscCleaned = bankDetails.ifsc_code.trim().toUpperCase();
+      if (!ifscCleaned) {
+        setIfscError('Please enter your 11-character bank IFSC code.');
+        hasError = true;
+      } else if (ifscCleaned.length < 11) {
+        setIfscError('IFSC code must be exactly 11 characters (e.g. SBIN0001234).');
+        hasError = true;
+      } else if (!ifscVerified) {
+        const verified = await verifyIfscCode(ifscCleaned);
         if (!verified) {
-          Alert.alert('Invalid IFSC Code', 'Please verify your 11-character bank IFSC code before saving.');
-          return;
+          hasError = true;
         }
       }
+    }
+
+    if (hasError) {
+      return;
     }
 
     setSaving(true);
@@ -254,13 +308,11 @@ export default function Payment({ navigation, route }) {
       };
       await client.post('/users/payment-account', payload);
       setAccountStatus('activated');
-      setModalVisible(false);
+      closePayoutModal();
       loadPaymentInfo();
     } catch (error) {
-      Alert.alert(
-        'Unable to save payout details',
-        error.response?.data?.error || error.message || 'Please check your inputs and try again.'
-      );
+      const errMsg = error.response?.data?.error || error.message || 'Unable to save payout details. Please check your inputs and try again.';
+      setSubmitError(errMsg);
     } finally {
       setSaving(false);
     }
@@ -576,7 +628,7 @@ export default function Payment({ navigation, route }) {
             </View>
             <TouchableOpacity
               style={styles.setupBtn}
-              onPress={() => setModalVisible(true)}
+              onPress={openPayoutModal}
               activeOpacity={0.8}
             >
               <Text style={styles.setupBtnText}>Setup</Text>
@@ -821,7 +873,7 @@ export default function Payment({ navigation, route }) {
                 style={styles.confirmActionBtn}
                 onPress={() => {
                   setConfirmChangeModalVisible(false);
-                  setModalVisible(true);
+                  openPayoutModal();
                 }}
                 activeOpacity={0.8}
               >
@@ -837,7 +889,7 @@ export default function Payment({ navigation, route }) {
         visible={modalVisible}
         transparent
         animationType="slide"
-        onRequestClose={() => setModalVisible(false)}
+        onRequestClose={closePayoutModal}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -848,7 +900,7 @@ export default function Payment({ navigation, route }) {
               <Text style={styles.modalTitle}>Payout Destination</Text>
               <TouchableOpacity
                 style={styles.modalCloseBtn}
-                onPress={() => setModalVisible(false)}
+                onPress={closePayoutModal}
                 activeOpacity={0.7}
               >
                 <Ionicons name="close" size={20} color="#64748B" />
@@ -859,7 +911,7 @@ export default function Payment({ navigation, route }) {
               {/* Tab selector between Bank and UPI */}
               <View style={styles.tabSelector}>
                 <TouchableOpacity
-                  onPress={() => setPayoutMethod('bank_account')}
+                  onPress={() => handlePayoutMethodChange('bank_account')}
                   style={[styles.tabBtn, payoutMethod === 'bank_account' && styles.tabBtnActive]}
                   activeOpacity={0.8}
                 >
@@ -869,7 +921,7 @@ export default function Payment({ navigation, route }) {
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  onPress={() => setPayoutMethod('upi')}
+                  onPress={() => handlePayoutMethodChange('upi')}
                   style={[styles.tabBtn, payoutMethod === 'upi' && styles.tabBtnActive]}
                   activeOpacity={0.8}
                 >
@@ -883,29 +935,59 @@ export default function Payment({ navigation, route }) {
                 <View>
                   <View style={{ marginBottom: 12 }}>
                     <Text style={styles.label}>Account Holder Name</Text>
-                    <View style={styles.inputWrapper}>
+                    <View style={[
+                      styles.inputWrapper,
+                      Boolean(nameError) && styles.inputWrapperError
+                    ]}>
                       <TextInput
                         style={styles.input}
                         value={bankDetails.beneficiary_name}
-                        onChangeText={(val) => setBankDetails((prev) => ({ ...prev, beneficiary_name: val }))}
+                        onChangeText={(val) => {
+                          setBankDetails((prev) => ({ ...prev, beneficiary_name: val }));
+                          if (nameError) setNameError('');
+                        }}
                         placeholder="Full name as in bank passbook"
                         placeholderTextColor="#94A3B8"
                       />
+                      {Boolean(nameError) && (
+                        <Ionicons name="alert-circle" size={20} color="#EF4444" />
+                      )}
                     </View>
+                    {Boolean(nameError) && (
+                      <View style={styles.inputFeedbackRow}>
+                        <Ionicons name="alert-circle" size={14} color="#EF4444" />
+                        <Text style={styles.inputFeedbackError}>{nameError}</Text>
+                      </View>
+                    )}
                   </View>
 
                   <View style={{ marginBottom: 12 }}>
                     <Text style={styles.label}>Bank Account Number</Text>
-                    <View style={styles.inputWrapper}>
+                    <View style={[
+                      styles.inputWrapper,
+                      Boolean(accountNumberError) && styles.inputWrapperError
+                    ]}>
                       <TextInput
                         style={styles.input}
                         value={bankDetails.bank_account_number}
-                        onChangeText={(val) => setBankDetails((prev) => ({ ...prev, bank_account_number: val }))}
+                        onChangeText={(val) => {
+                          setBankDetails((prev) => ({ ...prev, bank_account_number: val }));
+                          if (accountNumberError) setAccountNumberError('');
+                        }}
                         placeholder="Enter account number (9 to 18 digits)"
                         placeholderTextColor="#94A3B8"
                         keyboardType="number-pad"
                       />
+                      {Boolean(accountNumberError) && (
+                        <Ionicons name="alert-circle" size={20} color="#EF4444" />
+                      )}
                     </View>
+                    {Boolean(accountNumberError) && (
+                      <View style={styles.inputFeedbackRow}>
+                        <Ionicons name="alert-circle" size={14} color="#EF4444" />
+                        <Text style={styles.inputFeedbackError}>{accountNumberError}</Text>
+                      </View>
+                    )}
                   </View>
 
                   <View style={{ marginBottom: 14 }}>
@@ -1005,19 +1087,22 @@ export default function Payment({ navigation, route }) {
                     <View style={[
                       styles.inputWrapper,
                       isUpiValid && styles.inputWrapperValid,
-                      isUpiInvalid && styles.inputWrapperError
+                      (Boolean(upiError) || isUpiInvalid) && styles.inputWrapperError
                     ]}>
                       <TextInput
                         style={styles.input}
                         value={upiId}
-                        onChangeText={setUpiId}
+                        onChangeText={(val) => {
+                          setUpiId(val);
+                          if (upiError) setUpiError('');
+                        }}
                         placeholder="e.g. yourname@okhdfcbank or 9876543210@paytm"
                         placeholderTextColor="#94A3B8"
                         autoCapitalize="none"
                       />
                       {isUpiValid ? (
                         <Ionicons name="checkmark-circle" size={20} color="#10B981" />
-                      ) : isUpiInvalid ? (
+                      ) : (Boolean(upiError) || isUpiInvalid) ? (
                         <Ionicons name="alert-circle" size={20} color="#EF4444" />
                       ) : null}
                     </View>
@@ -1027,11 +1112,11 @@ export default function Payment({ navigation, route }) {
                         <Ionicons name="checkmark-circle" size={13} color="#10B981" />
                         <Text style={styles.inputFeedbackValid}>Valid UPI ID format</Text>
                       </View>
-                    ) : isUpiInvalid ? (
+                    ) : (Boolean(upiError) || isUpiInvalid) ? (
                       <View style={styles.inputFeedbackRow}>
                         <Ionicons name="alert-circle" size={14} color="#EF4444" />
                         <Text style={styles.inputFeedbackError}>
-                          Invalid UPI format. Format must be username@bank (e.g. name@okhdfcbank).
+                          {upiError || 'Invalid UPI format. Format must be username@bank (e.g. name@okhdfcbank).'}
                         </Text>
                       </View>
                     ) : (
@@ -1053,6 +1138,13 @@ export default function Payment({ navigation, route }) {
                   {accountStatus === 'activated' ? 'Payout Destination Active' : 'Setup Required to Receive Payments'}
                 </Text>
               </View>
+
+              {Boolean(submitError) && (
+                <View style={styles.serverErrorBanner}>
+                  <Ionicons name="alert-circle" size={18} color="#DC2626" />
+                  <Text style={styles.serverErrorText}>{submitError}</Text>
+                </View>
+              )}
 
               <TouchableOpacity
                 style={[styles.verifyButton, saving && { opacity: 0.65 }]}

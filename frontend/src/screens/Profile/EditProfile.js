@@ -28,12 +28,37 @@ export default function EditProfileScreen({ route, navigation }) {
 
   const yearsList = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
 
+  const takePhoto = async () => {
+    try {
+      const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
+      
+      if (permissionResult.granted === false) {
+        setErrorMsg("Camera permission is required to capture a profile photo.");
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets?.[0]) {
+        uploadImage(result.assets[0]);
+      }
+    } catch (error) {
+      console.error("Error taking photo:", error);
+      setErrorMsg("Failed to capture image from camera.");
+    }
+  };
+
   const pickImage = async () => {
     try {
       const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
       
       if (permissionResult.granted === false) {
-        Alert.alert("Permission Refused", "You need to allow access to your photos to change your profile picture.");
+        setErrorMsg("Photo library permission is required to choose a profile photo.");
         return;
       }
 
@@ -44,13 +69,34 @@ export default function EditProfileScreen({ route, navigation }) {
         quality: 0.8,
       });
 
-      if (!result.canceled) {
+      if (!result.canceled && result.assets?.[0]) {
         uploadImage(result.assets[0]);
       }
     } catch (error) {
       console.error("Error picking image:", error);
       setErrorMsg("Failed to pick image from gallery.");
     }
+  };
+
+  const handleSelectPhoto = () => {
+    if (Platform.OS === 'web') {
+      const useCamera = window.confirm("Would you like to take a photo with your Camera?\n\nClick 'OK' for Camera, or 'Cancel' to choose from your Gallery.");
+      if (useCamera) {
+        takePhoto();
+      } else {
+        pickImage();
+      }
+      return;
+    }
+    Alert.alert(
+      "Profile Photo",
+      "Choose a photo source",
+      [
+        { text: "Camera", onPress: takePhoto },
+        { text: "Gallery", onPress: pickImage },
+        { text: "Cancel", style: "cancel" }
+      ]
+    );
   };
 
   const uploadImage = async (asset) => {
@@ -136,7 +182,7 @@ export default function EditProfileScreen({ route, navigation }) {
         <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           
           <View style={styles.photoSection}>
-            <TouchableOpacity onPress={pickImage} disabled={uploadingImage} activeOpacity={0.8}>
+            <TouchableOpacity onPress={handleSelectPhoto} disabled={uploadingImage} activeOpacity={0.8}>
               <View style={styles.profileImageContainer}>
                 <Image 
                   source={{ uri: photoUrl || 'https://via.placeholder.com/150' }} 

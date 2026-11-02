@@ -32,6 +32,47 @@ const getTileUrl = (lat, lng, zoom = 16) => {
   return `https://a.basemaps.cartocdn.com/rastertiles/voyager/${zoom}/${x}/${y}.png`;
 };
 
+const getCleanFileName = (file) => {
+  const raw = file?.fileName || file?.name || 'Attachment';
+  try {
+    return decodeURIComponent(raw);
+  } catch (e) {
+    return raw;
+  }
+};
+
+const getFileMeta = (file) => {
+  const fileName = getCleanFileName(file);
+  const ext = (fileName.includes('.') ? fileName.split('.').pop() : '').toLowerCase();
+  const mime = (file?.mimeType || file?.type || '').toLowerCase();
+
+  if (mime.includes('pdf') || ext === 'pdf') {
+    return { ext: 'PDF', icon: 'document-text', bg: '#FEE2E2', color: '#DC2626', label: 'PDF Document' };
+  }
+  if (mime.includes('word') || ['doc', 'docx'].includes(ext)) {
+    return { ext: 'DOC', icon: 'document', bg: '#EFF6FF', color: '#2563EB', label: 'Word Document' };
+  }
+  if (mime.includes('excel') || mime.includes('spreadsheet') || ['xls', 'xlsx', 'csv'].includes(ext)) {
+    return { ext: ext ? ext.toUpperCase() : 'XLS', icon: 'grid', bg: '#ECFDF5', color: '#059669', label: 'Spreadsheet' };
+  }
+  if (mime.includes('presentation') || ['ppt', 'pptx'].includes(ext)) {
+    return { ext: 'PPT', icon: 'easel', bg: '#FFF7ED', color: '#EA580C', label: 'Presentation' };
+  }
+  if (mime.includes('zip') || mime.includes('rar') || mime.includes('tar') || ['zip', 'rar', '7z'].includes(ext)) {
+    return { ext: 'ZIP', icon: 'archive', bg: '#FEF3C7', color: '#D97706', label: 'Archive' };
+  }
+  if (mime.includes('text') || ext === 'txt') {
+    return { ext: 'TXT', icon: 'reader', bg: '#F3F4F6', color: '#4B5563', label: 'Text File' };
+  }
+  return { ext: ext ? ext.toUpperCase() : 'FILE', icon: 'document-attach', bg: '#F1F5F9', color: '#475569', label: 'Document' };
+};
+
+const formatFileSize = (bytes) => {
+  if (!bytes || isNaN(bytes)) return null;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
 
 const ChatThread = () => {
   const [messages, setMessages] = useState([]);
@@ -46,6 +87,8 @@ const ChatThread = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [offerModalVisible, setOfferModalVisible] = useState(false);
   const [offerAmount, setOfferAmount] = useState('');
+  const [openingAttachmentKey, setOpeningAttachmentKey] = useState(null);
+  const isOpeningRef = useRef(false);
 
   const handleDeleteMessage = async (type) => {
     if (!selectedMessage) return;
@@ -381,26 +424,101 @@ const ChatThread = () => {
   const [locationPickerVisible, setLocationPickerVisible] = useState(false);
   const [currentLocation, setCurrentLocation] = useState(null);
   const [selectedMapRegion, setSelectedMapRegion] = useState(null);
+  const [locationError, setLocationError] = useState('');
+  const [locationLoading, setLocationLoading] = useState(false);
+
+  const fetchCurrentPosition = async () => {
+    setLocationError('');
+    setLocationLoading(true);
+
+    try {
+      // 1. Verify if device location / GPS services are enabled
+      const servicesEnabled = await Location.hasServicesEnabledAsync();
+      if (!servicesEnabled) {
+        if (Platform.OS === 'android') {
+          try {
+            await Location.enableNetworkProviderAsync();
+          } catch (providerErr) {
+            // User dismissed or provider request failed
+          }
+        }
+        const recheckEnabled = await Location.hasServicesEnabledAsync();
+        if (!recheckEnabled) {
+          setLocationError('Device location (GPS) is turned off. Please turn on Location in your device settings.');
+          return;
+        }
+      }
+
+      // 2. Fetch coordinates, falling back to last known location if balanced accuracy times out
+      let location = null;
+      try {
+        location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      } catch (posErr) {
+        location = await Location.getLastKnownPositionAsync();
+        if (!location) {
+          throw posErr;
+        }
+      }
+
+      if (location) {
+        setCurrentLocation(location);
+        setLocationError('');
+      } else {
+        setLocationError('Unable to detect GPS position. Please check your location signal and try again.');
+      }
+    } catch (error) {
+      if (error.message?.includes('unsatisfied device settings')) {
+        setLocationError('Device location (GPS) is turned off. Please turn on Location in your device settings.');
+      } else {
+        setLocationError('Could not fetch your location. Please check your location settings.');
+      }
+    } finally {
+      setLocationLoading(false);
+    }
+  };
 
   const shareLocation = async () => {
     setShowAttachMenu(false);
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== 'granted') {
-      Alert.alert('Permission Denied', 'Please allow location access to share your location.');
-      return;
-    }
-    
-    setLocationPickerVisible(true);
-    setSelectedMapRegion(null);
-    setCurrentLocation(null);
-    
+    setLocationError('');
+
     try {
-      const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      setCurrentLocation(location);
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setLocationError('Location permission is required to share your location. Please allow location access.');
+        return;
+      }
+
+      setLocationPickerVisible(true);
+      setSelectedMapRegion(null);
+      setCurrentLocation(null);
+
+      await fetchCurrentPosition();
     } catch (error) {
-      console.error('Location Error:', error);
-      Alert.alert('Error', 'Could not fetch your location.');
-      setLocationPickerVisible(false);
+      if (error.message?.includes('unsatisfied device settings')) {
+        setLocationError('Device location (GPS) is turned off. Please turn on Location in your device settings.');
+      } else {
+        setLocationError('Could not fetch your location. Please check your GPS settings.');
+      }
+    }
+  };
+
+  const handleEnableLocation = async () => {
+    setLocationError('');
+    try {
+      if (Platform.OS === 'android') {
+        try {
+          await Location.enableNetworkProviderAsync();
+        } catch (e) {
+          Linking.openSettings();
+          return;
+        }
+      } else {
+        Linking.openSettings();
+        return;
+      }
+      await fetchCurrentPosition();
+    } catch (e) {
+      Linking.openSettings();
     }
   };
 
@@ -443,15 +561,22 @@ const ChatThread = () => {
     setAttachments(current => current.filter((_, attachmentIndex) => attachmentIndex !== index));
   };
 
-  const getMessageAttachments = (message) => (
-    message.attachments?.length
-      ? message.attachments
-      : (message.attachment?.url ? [message.attachment] : [])
-  );
+  const getMessageAttachments = (message) => {
+    if (message.attachments?.length) {
+      return message.attachments;
+    }
+    const single = message.attachment;
+    if (single && (single.url || single.downloadUrl || single.uri)) {
+      return [single];
+    }
+    return [];
+  };
 
   const openAttachment = async (file) => {
+    if (isOpeningRef.current) return;
+
     // Prefer direct Cloudinary URL (publicly accessible), fall back to backend proxy
-    const directUrl = file?.url || file?.downloadUrl;
+    const directUrl = file?.url || file?.downloadUrl || file?.uri;
     const proxyUrl = file?.openUrl
       ? `${client.defaults.baseURL.replace(/\/api$/, '')}${file.openUrl}`
       : null;
@@ -467,9 +592,26 @@ const ChatThread = () => {
       return;
     }
 
+    const attachmentKey = directUrl || proxyUrl || file?.fileName;
+    isOpeningRef.current = true;
+    setOpeningAttachmentKey(attachmentKey);
+
     try {
-      const fileName = (file.fileName || 'attachment').replace(/[^a-zA-Z0-9._-]/g, '_');
-      const localUri = `${FileSystem.documentDirectory}${fileName}`;
+      let rawName = getCleanFileName(file);
+      const extMatch = rawName.match(/\.([0-9a-z]+)$/i);
+      let fileExt = extMatch ? extMatch[1].toLowerCase() : '';
+      if (!fileExt) {
+        if (file.mimeType === 'application/pdf') {
+          rawName = `${rawName}.pdf`;
+        } else if (file.mimeType?.includes('word')) {
+          rawName = `${rawName}.docx`;
+        } else if (file.mimeType?.includes('excel') || file.mimeType?.includes('spreadsheet')) {
+          rawName = `${rawName}.xlsx`;
+        }
+      }
+
+      const safeFileName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const localUri = `${FileSystem.documentDirectory}${safeFileName}`;
 
       // Try downloading with auth token (works for both Cloudinary and backend proxy)
       const token = await AsyncStorage.getItem('token');
@@ -489,11 +631,22 @@ const ChatThread = () => {
 
       if (Platform.OS === 'android') {
         const contentUri = await FileSystem.getContentUriAsync(downloadRes.uri);
-        await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-          data: contentUri,
-          flags: 1,
-          type: file.mimeType || 'application/octet-stream',
-        });
+        try {
+          await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+            data: contentUri,
+            flags: 1, // FLAG_GRANT_READ_URI_PERMISSION
+            type: file.mimeType || 'application/octet-stream',
+          });
+        } catch (intentErr) {
+          if (intentErr.message?.includes('already started')) {
+            return;
+          }
+          // Fallback to system share / open chooser
+          await Sharing.shareAsync(downloadRes.uri, {
+            UTI: file.mimeType || '*/*',
+            mimeType: file.mimeType || 'application/octet-stream',
+          });
+        }
       } else {
         await Sharing.shareAsync(downloadRes.uri, {
           UTI: file.mimeType || '*/*',
@@ -501,18 +654,27 @@ const ChatThread = () => {
         });
       }
     } catch (error) {
-      console.error('Error opening attachment:', error);
-      Alert.alert('Error', `Could not open file: ${error.message}`);
+      if (!error.message?.includes('already started')) {
+        console.error('Error opening attachment:', error);
+        Alert.alert('Error', `Could not open file: ${error.message}`);
+      }
+    } finally {
+      setTimeout(() => {
+        isOpeningRef.current = false;
+        setOpeningAttachmentKey(null);
+      }, 1200);
     }
   };
 
   const saveImageToGallery = async (file) => {
-    const imageUrl = file?.url || file?.downloadUrl;
+    if (isOpeningRef.current) return;
+    const imageUrl = file?.url || file?.downloadUrl || file?.uri;
     if (!imageUrl) {
       Alert.alert('Error', 'No image URL available.');
       return;
     }
     
+    isOpeningRef.current = true;
     try {
       const fileName = (file.fileName || `image_${Date.now()}.jpg`).replace(/[^a-zA-Z0-9._-]/g, '_');
       const localUri = `${FileSystem.documentDirectory}${fileName}`;
@@ -525,11 +687,20 @@ const ChatThread = () => {
 
       if (Platform.OS === 'android') {
         const contentUri = await FileSystem.getContentUriAsync(downloadRes.uri);
-        await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-          data: contentUri,
-          flags: 1,
-          type: file.mimeType || 'image/jpeg',
-        });
+        try {
+          await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+            data: contentUri,
+            flags: 1,
+            type: file.mimeType || 'image/jpeg',
+          });
+        } catch (intentErr) {
+          if (!intentErr.message?.includes('already started')) {
+            await Sharing.shareAsync(downloadRes.uri, {
+              mimeType: file.mimeType || 'image/jpeg',
+              UTI: 'public.jpeg',
+            });
+          }
+        }
       } else {
         await Sharing.shareAsync(downloadRes.uri, {
           mimeType: file.mimeType || 'image/jpeg',
@@ -537,8 +708,14 @@ const ChatThread = () => {
         });
       }
     } catch (error) {
-      console.error('Error saving image:', error);
-      Alert.alert('Error', `Could not open image: ${error.message}`);
+      if (!error.message?.includes('already started')) {
+        console.error('Error saving image:', error);
+        Alert.alert('Error', `Could not open image: ${error.message}`);
+      }
+    } finally {
+      setTimeout(() => {
+        isOpeningRef.current = false;
+      }, 1200);
     }
   };
 
@@ -652,6 +829,13 @@ const ChatThread = () => {
     }
 
     const messageAttachments = getMessageAttachments(item);
+    const hasAttachments = messageAttachments.length > 0;
+    const hasContent = Boolean(item.content && item.content.trim().length > 0);
+
+    // If message has neither valid content nor attachments, don't render a blank bubble
+    if (!hasContent && !hasAttachments) {
+      return null;
+    }
     
     return (
       <TouchableOpacity 
@@ -659,26 +843,83 @@ const ChatThread = () => {
         onLongPress={() => setSelectedMessage(item)}
         activeOpacity={0.8}
       >
-        {messageAttachments.map((messageAttachment, attachmentIndex) => (
-          messageAttachment.url && messageAttachment.mimeType?.startsWith('image/') ? (
+        {messageAttachments.map((messageAttachment, attachmentIndex) => {
+          const fileUrl = messageAttachment.url || messageAttachment.downloadUrl || messageAttachment.uri;
+          if (!fileUrl) return null;
+
+          if (messageAttachment.mimeType?.startsWith('image/')) {
+            return (
+              <TouchableOpacity
+                key={`${fileUrl}-${attachmentIndex}`}
+                onPress={() => saveImageToGallery(messageAttachment)}
+                activeOpacity={0.85}
+              >
+                <Image source={{ uri: fileUrl }} style={styles.attachmentImage} />
+                <View style={styles.imageDownloadBadge}>
+                  <Ionicons name="download-outline" size={16} color="#FFFFFF" />
+                </View>
+              </TouchableOpacity>
+            );
+          }
+
+          const fileName = getCleanFileName(messageAttachment);
+          const meta = getFileMeta(messageAttachment);
+          const sizeText = formatFileSize(messageAttachment.bytes || messageAttachment.size);
+          const attachmentKey = fileUrl || fileName;
+          const isOpeningThis = openingAttachmentKey === attachmentKey;
+
+          return (
             <TouchableOpacity
-              key={`${messageAttachment.url}-${attachmentIndex}`}
-              onPress={() => saveImageToGallery(messageAttachment)}
-              activeOpacity={0.85}
+              key={`${fileUrl}-${attachmentIndex}`}
+              style={[
+                styles.fileAttachmentCard,
+                isMyMessage ? styles.fileAttachmentCardMy : styles.fileAttachmentCardTheir,
+              ]}
+              onPress={() => openAttachment(messageAttachment)}
+              disabled={Boolean(openingAttachmentKey)}
+              activeOpacity={0.75}
             >
-              <Image source={{ uri: messageAttachment.url }} style={styles.attachmentImage} />
-              <View style={styles.imageDownloadBadge}>
-                <Ionicons name="download-outline" size={16} color="#FFFFFF" />
+              <View style={[styles.fileIconContainer, { backgroundColor: isMyMessage ? 'rgba(255,255,255,0.2)' : meta.bg }]}>
+                <Ionicons
+                  name={meta.icon}
+                  size={22}
+                  color={isMyMessage ? '#FFFFFF' : meta.color}
+                />
+                <View style={[styles.fileExtBadge, { backgroundColor: isMyMessage ? '#FFFFFF' : meta.color }]}>
+                  <Text style={[styles.fileExtBadgeText, { color: isMyMessage ? '#1E7E46' : '#FFFFFF' }]}>
+                    {meta.ext.substring(0, 4)}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.fileDetails}>
+                <Text
+                  style={[styles.fileTitle, isMyMessage ? styles.fileTitleMy : styles.fileTitleTheir]}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                >
+                  {fileName}
+                </Text>
+                <Text style={[styles.fileSubtext, isMyMessage ? styles.fileSubtextMy : styles.fileSubtextTheir]}>
+                  {sizeText ? `${sizeText} • ` : ''}{meta.label}
+                </Text>
+              </View>
+
+              <View style={[styles.fileActionBtn, isMyMessage ? styles.fileActionBtnMy : styles.fileActionBtnTheir]}>
+                {isOpeningThis ? (
+                  <ActivityIndicator size="small" color={isMyMessage ? '#FFFFFF' : '#059669'} />
+                ) : (
+                  <Ionicons
+                    name="arrow-down-circle-outline"
+                    size={20}
+                    color={isMyMessage ? '#FFFFFF' : '#475569'}
+                  />
+                )}
               </View>
             </TouchableOpacity>
-          ) : messageAttachment.url ? (
-            <TouchableOpacity key={`${messageAttachment.url}-${attachmentIndex}`} style={styles.fileAttachment} onPress={() => openAttachment(messageAttachment)} activeOpacity={0.8}>
-              <Ionicons name="document-text-outline" size={24} color={isMyMessage ? '#FFFFFF' : '#4CAF50'} />
-              <Text style={[styles.fileAttachmentName, isMyMessage ? styles.myMessageText : styles.theirMessageText]} numberOfLines={2}>{messageAttachment.fileName || 'Attachment'}</Text>
-            </TouchableOpacity>
-          ) : null
-        ))}
-        {item.content ? (
+          );
+        })}
+        {hasContent ? (
           <Text style={[styles.messageText, isMyMessage ? styles.myMessageText : styles.theirMessageText]}>
             {item.content.replace(/â,¹/g, '₹').replace(/â‚¹/g, '₹').replace(/,1/g, '₹').split(/(https?:\/\/[^\s]+)/g).map((part, index) => {
               if (part.match(/(https?:\/\/[^\s]+)/g)) {
@@ -843,6 +1084,26 @@ const ChatThread = () => {
             </View>
           )}
 
+          {Boolean(locationError) && !locationPickerVisible && (
+            <View style={styles.locationErrorBanner}>
+              <Ionicons name="location-outline" size={18} color="#DC2626" />
+              <Text style={styles.locationErrorText}>{locationError}</Text>
+              <TouchableOpacity
+                style={styles.locationErrorActionBtn}
+                onPress={handleEnableLocation}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.locationErrorActionText}>Turn On</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setLocationError('')}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Ionicons name="close" size={18} color="#991B1B" />
+              </TouchableOpacity>
+            </View>
+          )}
+
           <View style={styles.composerRow}>
             <View style={styles.inputWrapper}>
               <TextInput
@@ -960,14 +1221,9 @@ const ChatThread = () => {
             </TouchableOpacity>
             <Text style={styles.locModalTitle}>Send location</Text>
             <TouchableOpacity onPress={async () => {
-              try {
-                setCurrentLocation(null);
-                setSelectedMapRegion(null);
-                const location = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-                setCurrentLocation(location);
-              } catch (err) {
-                Alert.alert('Error', 'Could not refresh your location.');
-              }
+              setCurrentLocation(null);
+              setSelectedMapRegion(null);
+              await fetchCurrentPosition();
             }}>
               <Ionicons name="refresh" size={24} color="#FFF" />
             </TouchableOpacity>
@@ -1016,10 +1272,25 @@ const ChatThread = () => {
                   <Ionicons name="location" size={40} color="#DC2626" />
                 </View>
               </View>
+            ) : locationError ? (
+              <View style={styles.locFallbackContainer}>
+                <Ionicons name="location-outline" size={48} color="#DC2626" style={{ marginBottom: 12 }} />
+                <Text style={styles.locFallbackTitle}>Location Access Required</Text>
+                <Text style={styles.locFallbackSubtitle}>{locationError}</Text>
+                <TouchableOpacity
+                  style={styles.locEnableBtn}
+                  onPress={handleEnableLocation}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="settings-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.locEnableBtnText}>Turn on Location (GPS)</Text>
+                </TouchableOpacity>
+              </View>
             ) : (
               <View style={styles.locFallbackContainer}>
                 <ActivityIndicator size="large" color="#007185" style={{ marginBottom: 12 }} />
                 <Text style={styles.locFallbackTitle}>Fetching your location...</Text>
+                <Text style={styles.locFallbackSubtitle}>Finding your current GPS coordinates...</Text>
               </View>
             )}
           </View>

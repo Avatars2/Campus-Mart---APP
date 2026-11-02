@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, SafeAreaView, Alert, Image, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Alert, Image, Platform } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import styles from './OrderSuccess.styles';
 import { Ionicons } from '@expo/vector-icons';
 import * as Print from 'expo-print';

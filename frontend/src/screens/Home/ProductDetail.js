@@ -1,5 +1,6 @@
-import React, { useState, useLayoutEffect, useContext, useEffect } from 'react';
-import { View, Text, ScrollView, Image, TouchableOpacity, Dimensions, Modal, TextInput, Linking, Alert } from 'react-native';
+import React, { useState, useLayoutEffect, useContext, useEffect, useRef } from 'react';
+import { View, Text, ScrollView, Image, TouchableOpacity, Dimensions, Modal, TextInput, Linking, Alert, TouchableWithoutFeedback } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useCartWishlist } from '../../context/CartWishlistContext';
 import { AuthContext } from '../../context/AuthContext';
@@ -21,6 +22,9 @@ export default function ProductDetailScreen({ route, navigation }) {
   const [confirmModalVisible, setConfirmModalVisible] = useState(false);
   const [reportModalVisible, setReportModalVisible] = useState(false);
   const [wishlistUpdating, setWishlistUpdating] = useState(false);
+  const [photoViewerVisible, setPhotoViewerVisible] = useState(false);
+  const [selectedPhotoIndex, setSelectedPhotoIndex] = useState(0);
+  const fullScreenScrollRef = useRef(null);
 
   const itemId = item.id || item._id;
 
@@ -199,7 +203,16 @@ export default function ProductDetailScreen({ route, navigation }) {
             onMomentumScrollEnd={handleScroll}
           >
             {images.map((img, index) => (
-              <Image key={index} source={{ uri: img }} style={styles.carouselImage} />
+              <TouchableOpacity
+                key={index}
+                activeOpacity={0.9}
+                onPress={() => {
+                  setSelectedPhotoIndex(index);
+                  setPhotoViewerVisible(true);
+                }}
+              >
+                <Image source={{ uri: img }} style={styles.carouselImage} />
+              </TouchableOpacity>
             ))}
           </ScrollView>
 
@@ -414,6 +427,65 @@ export default function ProductDetailScreen({ route, navigation }) {
               </TouchableOpacity>
             </View>
           </View>
+        </View>
+      </Modal>
+
+      {/* Full Screen Photo Viewer Modal (Matches Profile page photo viewer) */}
+      <Modal 
+        visible={photoViewerVisible} 
+        transparent={true} 
+        animationType="fade"
+        onRequestClose={() => setPhotoViewerVisible(false)}
+      >
+        <View style={styles.photoViewerContainer}>
+          <SafeAreaView style={{ flex: 1 }}>
+            <TouchableOpacity 
+              style={styles.photoViewerCloseButton} 
+              onPress={() => setPhotoViewerVisible(false)}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="close" size={30} color="#FFF" />
+            </TouchableOpacity>
+
+            {images.length > 1 && (
+              <View style={styles.photoViewerCounter}>
+                <Text style={styles.photoViewerCounterText}>
+                  {selectedPhotoIndex + 1} / {images.length}
+                </Text>
+              </View>
+            )}
+
+            <ScrollView
+              ref={fullScreenScrollRef}
+              horizontal
+              pagingEnabled
+              showsHorizontalScrollIndicator={false}
+              onMomentumScrollEnd={(e) => {
+                const idx = Math.round(e.nativeEvent.contentOffset.x / width);
+                setSelectedPhotoIndex(idx);
+              }}
+              onLayout={() => {
+                if (fullScreenScrollRef.current && selectedPhotoIndex > 0) {
+                  fullScreenScrollRef.current.scrollTo({ x: selectedPhotoIndex * width, animated: false });
+                }
+              }}
+              style={{ flex: 1 }}
+            >
+              {images.map((imgUri, idx) => (
+                <TouchableWithoutFeedback key={idx} onPress={() => setPhotoViewerVisible(false)}>
+                  <View style={[styles.photoViewerContent, { width }]}>
+                    <TouchableWithoutFeedback>
+                      <Image
+                        source={{ uri: imgUri }}
+                        style={styles.photoViewerImage}
+                        resizeMode="contain"
+                      />
+                    </TouchableWithoutFeedback>
+                  </View>
+                </TouchableWithoutFeedback>
+              ))}
+            </ScrollView>
+          </SafeAreaView>
         </View>
       </Modal>
 
