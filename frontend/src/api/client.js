@@ -1,10 +1,10 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform, DeviceEventEmitter } from 'react-native';
+import Constants from 'expo-constants';
 
-// Your laptop's local Wi-Fi IP address (run `ipconfig` to get this if it changes)
-// ⚠️ Important: Change this if your Wi-Fi IP changes (e.g. different network)
-const LOCAL_IP = '10.42.212.91';
+// Your laptop's local Wi-Fi IP address (fallback)
+const LOCAL_IP = '10.80.8.91';
 
 // Backend runs on Next.js at port 3000
 export const getBaseUrl = () => {
@@ -16,7 +16,10 @@ export const getBaseUrl = () => {
     return 'https://your-production-backend.com/api';
   }
   // Development (Expo Go on real phone, Android Emulator, iOS Simulator)
-  return `http://${LOCAL_IP}:3000/api`;
+  // Auto-detect current computer IP from Expo connection, or fallback to LOCAL_IP
+  const hostUri = Constants.expoConfig?.hostUri || Constants.manifest?.debuggerHost || Constants.manifest2?.extra?.expoClient?.hostUri;
+  const resolvedIp = hostUri ? hostUri.split(':')[0] : LOCAL_IP;
+  return `http://${resolvedIp}:3000/api`;
 };
 
 const client = axios.create({

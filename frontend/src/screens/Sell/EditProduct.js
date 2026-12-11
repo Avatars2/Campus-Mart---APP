@@ -77,9 +77,8 @@ export default function EditProductScreen({ route, navigation }) {
   const pickImage = async () => {
     try {
       const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      
-      if (permissionResult.granted === false) {
-        alert("Permission Refused. You need to allow access to your photos.");
+
+      if (!permissionResult?.granted) {
         return;
       }
 
@@ -103,9 +102,8 @@ export default function EditProductScreen({ route, navigation }) {
   const takePhoto = async () => {
     try {
       const permissionResult = await ImagePicker.requestCameraPermissionsAsync();
-      
-      if (permissionResult.granted === false) {
-        alert("Permission Refused. You need to allow access to your camera.");
+
+      if (!permissionResult?.granted) {
         return;
       }
 
